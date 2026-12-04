@@ -14,8 +14,16 @@ namespace Sensors {
  */
 class IMU {
 public:
+    /** Plage accéléromètre QMI8658 (CTRL2 bits [6:4]). Défaut G2 pour rétro-compatibilité. */
+    enum class AccelRange : uint8_t { G2 = 0, G4 = 1, G8 = 2, G16 = 3 };
+    /** Plage gyroscope QMI8658 (CTRL3 bits [6:4]). Défaut DPS512 pour rétro-compatibilité. */
+    enum class GyroRange : uint8_t { DPS256 = 4, DPS512 = 5, DPS1024 = 6, DPS2048 = 7 };
+
     // beta Madgwick : 0.033 = défaut stable, 0.1 = correction agressive du biais
     explicit IMU(float beta = 0.033f) : _filter(beta) {}
+
+    /** Configure les plages pleine échelle (à appeler AVANT begin()). */
+    void setRange(AccelRange accel, GyroRange gyro);
 
     bool begin(uint8_t addr);
     void update(float dt);
@@ -69,6 +77,11 @@ private:
     uint8_t        _addr  = 0;
     bool           _ready = false;
     MadgwickFilter _filter;
+
+    AccelRange _accelRange = AccelRange::G2;
+    GyroRange  _gyroRange  = GyroRange::DPS512;
+    float      _accelScale = 1.f / 16384.f;
+    float      _gyroScale  = 1.f / 64.f;
 
     float _gx_bias = 0.f, _gy_bias = 0.f, _gz_bias = 0.f;
     bool            _invert_plan_xy = false;

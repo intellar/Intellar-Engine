@@ -10,15 +10,59 @@ static constexpr uint8_t REG_CTRL2 = 0x03;
 static constexpr uint8_t REG_CTRL3 = 0x04;
 static constexpr uint8_t REG_CTRL7 = 0x08;
 
-// Facteurs de conversion
-// CTRL2 = 0x05 → ±2g    → 16384 LSB/g
-// CTRL3 = 0x54 → ±512dps → 64 LSB/dps
-static constexpr float ACCEL_SCALE = 1.f / 16384.f;
-static constexpr float GYRO_SCALE  = 1.f / 64.f;
+// Facteurs de conversion par plage (QMI8658 CTRL2/CTRL3, bits [6:4])
+static float accelScaleFor(IMU::AccelRange r) {
+    switch (r) {
+        case IMU::AccelRange::G4:  return 1.f / 8192.f;
+        case IMU::AccelRange::G8:  return 1.f / 4096.f;
+        case IMU::AccelRange::G16: return 1.f / 2048.f;
+        case IMU::AccelRange::G2:
+        default:                   return 1.f / 16384.f;
+    }
+}
+
+static float gyroScaleFor(IMU::GyroRange r) {
+    switch (r) {
+        case IMU::GyroRange::DPS256:  return 1.f / 128.f;
+        case IMU::GyroRange::DPS1024: return 1.f / 32.f;
+        case IMU::GyroRange::DPS2048: return 1.f / 16.f;
+        case IMU::GyroRange::DPS512:
+        default:                      return 1.f / 64.f;
+    }
+}
+
+static int accelRangeG(IMU::AccelRange r) {
+    switch (r) {
+        case IMU::AccelRange::G4:  return 4;
+        case IMU::AccelRange::G8:  return 8;
+        case IMU::AccelRange::G16: return 16;
+        case IMU::AccelRange::G2:
+        default:                   return 2;
+    }
+}
+
+static int gyroRangeDps(IMU::GyroRange r) {
+    switch (r) {
+        case IMU::GyroRange::DPS256:  return 256;
+        case IMU::GyroRange::DPS1024: return 1024;
+        case IMU::GyroRange::DPS2048: return 2048;
+        case IMU::GyroRange::DPS512:
+        default:                      return 512;
+    }
+}
+
+void IMU::setRange(AccelRange accel, GyroRange gyro) {
+    _accelRange = accel;
+    _gyroRange  = gyro;
+    _accelScale = accelScaleFor(accel);
+    _gyroScale  = gyroScaleFor(gyro);
+}
 // ─────────────────────────────────────────────────────────────────────────────
 
 bool IMU::begin(uint8_t addr) {
-    _addr = addr;
+    _addr       = addr;
+    _accelScale = accelScaleFor(_accelRange);
+    _gyroScale  = gyroScaleFor(_gyroRange);
 
     // Soft reset
     Wire.beginTransmission(_addr);
@@ -31,14 +75,16 @@ bool IMU::begin(uint8_t addr) {
     Wire.write(REG_CTRL1); Wire.write(0x40);
     Wire.endTransmission();
 
-    // CTRL2 : accel ±2g, ODR 235 Hz
+    // CTRL2 : accel range [6:4] + ODR 235 Hz (0x05)
+    const uint8_t ctrl2 = (uint8_t)((static_cast<uint8_t>(_accelRange) << 4) | 0x05u);
     Wire.beginTransmission(_addr);
-    Wire.write(REG_CTRL2); Wire.write(0x05);
+    Wire.write(REG_CTRL2); Wire.write(ctrl2);
     Wire.endTransmission();
 
-    // CTRL3 : gyro ±512 dps, ODR 235 Hz
+    // CTRL3 : gyro range [6:4] + ODR 235 Hz (0x04)
+    const uint8_t ctrl3 = (uint8_t)((static_cast<uint8_t>(_gyroRange) << 4) | 0x04u);
     Wire.beginTransmission(_addr);
-    Wire.write(REG_CTRL3); Wire.write(0x54);
+    Wire.write(REG_CTRL3); Wire.write(ctrl3);
     Wire.endTransmission();
 
     // CTRL7 : active accel + gyro
@@ -137,7 +183,8 @@ bool IMU::begin(uint8_t addr) {
     Serial.printf("[IMU] Biais gyro: %.3f / %.3f / %.3f °/s\n", _gx_bias, _gy_bias, _gz_bias);
 
     _ready = true;
-    Serial.printf("[IMU] QMI8658 @ 0x%02X prêt\n", addr);
+    Serial.printf("[IMU] QMI8658 @ 0x%02X prêt (±%dg, ±%ddps)\n",
+        addr, accelRangeG(_accelRange), gyroRangeDps(_gyroRange));
     return true;
 }
 
@@ -162,12 +209,12 @@ bool IMU::_readRaw() {
     int16_t raw_gy = (int16_t)((uint16_t)buf[8] | ((uint16_t)buf[9] << 8));
     int16_t raw_gz = (int16_t)((uint16_t)buf[10] | ((uint16_t)buf[11] << 8));
 
-    ax = raw_ax * ACCEL_SCALE;
-    ay = raw_ay * ACCEL_SCALE;
-    az = raw_az * ACCEL_SCALE;
-    gx = raw_gx * GYRO_SCALE;
-    gy = raw_gy * GYRO_SCALE;
-    gz = raw_gz * GYRO_SCALE;
+    ax = raw_ax * _accelScale;
+    ay = raw_ay * _accelScale;
+    az = raw_az * _accelScale;
+    gx = raw_gx * _gyroScale;
+    gy = raw_gy * _gyroScale;
+    gz = raw_gz * _gyroScale;
 
     return true;
 }
