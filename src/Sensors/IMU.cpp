@@ -102,7 +102,8 @@ bool IMU::begin(uint8_t addr) {
     Serial.printf("[IMU] Calibration biais gyro @ 0x%02X...\n", addr);
     constexpr int   kGyroCalSamples   = 64;
     constexpr int   kGyroCalAttempts  = 4;
-    constexpr float kMaxAcceptedBiasDps = 5.0f;
+    // QMI8658 : biais d'usine (ZRO) pouvant atteindre ~±15–20 °/s sur certains modules.
+    constexpr float kMaxAcceptedBiasDps = 25.0f;
     constexpr int   kMinValidSamples  = 10;
 
     bool  biasAccepted = false;
