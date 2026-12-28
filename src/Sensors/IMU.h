@@ -68,6 +68,15 @@ public:
         _filter.enableAdaptiveBeta(low_beta, high_beta, low_omega_dps, high_omega_dps);
     }
 
+    /**
+     * Active le gating accéléromètre sur Madgwick (ignore la gravité apparente
+     * quand | ||a|| - 1g | dépasse tolG, ex. force centrifuge en carving).
+     */
+    void enableAccelGating(float tolG = 0.15f, float maxDevG = 0.45f,
+                           float minBetaScale = 0.0f) {
+        _filter.enableAccelGating(tolG, maxDevG, minBetaScale);
+    }
+
     /** Quaternion Madgwick courant (unitaire), même convention que getRoll/getPitch/getYaw. */
     void getQuaternion(float& q0, float& q1, float& q2, float& q3) const {
         _filter.getQuaternion(q0, q1, q2, q3);

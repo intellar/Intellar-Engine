@@ -44,6 +44,23 @@ public:
 
     void disableAdaptiveBeta() { _adaptive = false; _beta = _beta_base; }
 
+    /**
+     * Gating accéléromètre (force centrifuge / chocs en carving) :
+     * Quand | ||a|| - 1g | dépasse `tolG`, réduit progressivement `_beta` jusqu'à
+     * `minBetaScale * _beta` (0 = intégration gyro pure) à partir de `maxDevG`.
+     * Corrige la sous-estimation d'angle de carre à l'apex d'un virage > 1.5 G
+     * (où |omega| est faible mais la force centripète incline le vecteur apparent).
+     */
+    void enableAccelGating(float tolG = 0.15f, float maxDevG = 0.45f,
+                           float minBetaScale = 0.0f) {
+        _accelGating   = true;
+        _accelTolG     = tolG > 0.f ? tolG : 0.05f;
+        _accelMaxDevG  = (maxDevG > _accelTolG + 1e-3f) ? maxDevG : (_accelTolG + 0.1f);
+        _accelMinScale = (minBetaScale < 0.f) ? 0.f : (minBetaScale > 1.f ? 1.f : minBetaScale);
+    }
+
+    void disableAccelGating() { _accelGating = false; }
+
     /** Recalcule _beta selon |omega| courant si adaptatif activé. */
     void _adaptBetaIfNeeded(float gx, float gy, float gz) {
         if (!_adaptive) return;
@@ -75,14 +92,28 @@ public:
 
         float q0 = _q0, q1 = _q1, q2 = _q2, q3 = _q3;
 
-        // Normalise l'accéléromètre — si le vecteur est nul, on skip la correction
-        float norm = sqrtf(ax*ax + ay*ay + az*az);
-        if (norm < 1e-6f) {
-            // Intégration gyro seule
+        // Normalise l'accéléromètre — si le vecteur est nul ou fortement hors 1 g (carve/choc),
+        // réduit la correction accéléromètre pour éviter de tirer la verticale vers la force centrifuge.
+        const float aMag = sqrtf(ax*ax + ay*ay + az*az);
+        if (aMag < 1e-6f) {
             _integrateGyroOnly(gx, gy, gz, dt);
             return;
         }
-        norm = 1.f / norm;
+        float effBeta = _beta;
+        if (_accelGating) {
+            const float dev = fabsf(aMag - 1.f);
+            if (dev >= _accelMaxDevG) {
+                effBeta *= _accelMinScale;
+            } else if (dev > _accelTolG) {
+                const float t = (dev - _accelTolG) / (_accelMaxDevG - _accelTolG);
+                effBeta *= (1.f + t * (_accelMinScale - 1.f));
+            }
+            if (effBeta <= 1e-6f) {
+                _integrateGyroOnly(gx, gy, gz, dt);
+                return;
+            }
+        }
+        float norm = 1.f / aMag;
         ax *= norm; ay *= norm; az *= norm;
 
         // Gradient descent — dérivée de la fonction objectif f = g(q) - a_mesure
@@ -102,10 +133,10 @@ public:
         s0 *= norm; s1 *= norm; s2 *= norm; s3 *= norm;
 
         // Dérivée du quaternion = intégration gyro - correction gradient
-        float qDot0 = 0.5f * (-q1*gx - q2*gy - q3*gz) - _beta * s0;
-        float qDot1 = 0.5f * ( q0*gx + q2*gz - q3*gy) - _beta * s1;
-        float qDot2 = 0.5f * ( q0*gy - q1*gz + q3*gx) - _beta * s2;
-        float qDot3 = 0.5f * ( q0*gz + q1*gy - q2*gx) - _beta * s3;
+        float qDot0 = 0.5f * (-q1*gx - q2*gy - q3*gz) - effBeta * s0;
+        float qDot1 = 0.5f * ( q0*gx + q2*gz - q3*gy) - effBeta * s1;
+        float qDot2 = 0.5f * ( q0*gy - q1*gz + q3*gx) - effBeta * s2;
+        float qDot3 = 0.5f * ( q0*gz + q1*gy - q2*gx) - effBeta * s3;
 
         // Intégration Euler
         q0 += qDot0 * dt;
@@ -163,6 +194,10 @@ private:
     bool  _adaptive;
     float _beta_lo = 0.02f, _beta_hi = 0.10f;
     float _omega_lo = 5.f,  _omega_hi = 30.f;
+    bool  _accelGating   = false;
+    float _accelTolG     = 0.15f;
+    float _accelMaxDevG  = 0.45f;
+    float _accelMinScale = 0.0f;
     float _q0, _q1, _q2, _q3;
 
     void _integrateGyroOnly(float gx, float gy, float gz, float dt) {
